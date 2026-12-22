@@ -184,7 +184,7 @@
         .collection-row .actions .refund { background: #fee2e2; color: #b91c1c; }
 
         .modal-overlay { position: absolute; inset: 0; background: rgba(15,23,42,0.6); backdrop-filter: blur(4px); display: flex; align-items: flex-end; justify-content: center; z-index: 60; animation: fadeIn 0.2s; }
-        .modal-box { background: white; border-radius: 32px 32px 0 0; padding: 28px 24px 40px; width: 100%; box-shadow: 0 -10px 40px rgba(0,0,0,0.1); animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+        .modal-box { background: white; border-radius: 32px 32px 0 0; padding: 28px 24px 40px; width: 100%; max-height: 92%; overflow-y: auto; box-shadow: 0 -10px 40px rgba(0,0,0,0.1); animation: slideUp 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
         .modal-box .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
         .modal-box .modal-header h3 { font-weight: 800; color: #0f172a; font-size: 22px; margin: 0; }
         .modal-box .modal-header button { background: #f1f5f9; border: none; width: 36px; height: 36px; border-radius: 50%; font-size: 18px; color: #64748b; cursor: pointer; }
@@ -195,6 +195,16 @@
         .modal-box .submit-btn:active { transform: scale(0.98); background: #4338ca; }
         .modal-box .submit-btn.red { background: #e11d48; }
         .modal-box .submit-btn.red:active { background: #be123c; }
+
+        .exclude-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid #f1f5f9; }
+        .exclude-row:last-child { border-bottom: none; }
+        .exclude-row label.exclude-label { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500; color: #334155; cursor: pointer; margin: 0; text-transform: none; letter-spacing: 0; flex: 1; min-width: 0; }
+        .exclude-row label.exclude-label span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .exclude-row input.exclude-cb { width: 18px; height: 18px; cursor: pointer; margin: 0; accent-color: #4f46e5; flex-shrink: 0; }
+        .exclude-amount-wrap { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+        .exclude-amount-wrap input.exclude-amount { width: 76px; padding: 4px 8px; font-size: 13px; border: 1px solid #cbd5e1; border-radius: 8px; margin: 0; text-align: right; background: white; }
+        .exclude-amount-wrap input.exclude-amount:focus { border-color: #4f46e5; }
+        .exclude-amount-wrap span { font-size: 12px; color: #64748b; }
 
         .search-input { width: calc(100% - 32px); margin: 12px 16px 4px; padding: 14px 16px 14px 44px; border-radius: 16px; border: 2px solid #e2e8f0; font-size: 15px; font-weight: 500; background: #f8fafc url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="%2364748b" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>') no-repeat 16px center; background-size: 18px; transition: 0.2s; }
         .search-input:focus { outline: none; border-color: #4f46e5; background-color: white; }
@@ -273,8 +283,14 @@
         
         function getStudentPlanAmount(studentId, collectionId, defaultAmount) {
             const col = collections.find(c => c.id === collectionId);
-            if (col && col.excludedStudents && col.excludedStudents.includes(studentId)) {
-                return 0; // Ученик освобожден от сбора
+            if (col) {
+                if (col.exemptions && col.exemptions[studentId] !== undefined) {
+                    const exemptVal = parseInt(col.exemptions[studentId]) || 0;
+                    return Math.max(0, defaultAmount - exemptVal);
+                }
+                if (col.excludedStudents && col.excludedStudents.includes(studentId)) {
+                    return 0;
+                }
             }
             if (collectionId <= 6) {
                 if (studentId === 24) {
@@ -314,7 +330,7 @@
             if (badge) {
                 if (needsBackup) {
                     badge.className = 'backup-badge needed';
-                    badge.innerHTML = '<i class="fas fa-exclamation-triangle"></i> ⚠️️ Сохраните бэкап!';
+                    badge.innerHTML = '<i class="fas fa-exclamation-triangle"></i> ⚠ Сохраните бэкап!';
                 } else {
                     badge.className = 'backup-badge done';
                     badge.innerHTML = '<i class="fas fa-check-circle"></i> Бэкап актуален';
@@ -522,8 +538,7 @@
                 const totalPlan = getCollectionPlanTotal(c.id);
                 const progress = totalPlan > 0 ? Math.min((collected / totalPlan) * 100, 100) : 0;
                 const missing = totalPlan - collected;
-                const excludedCount = c.excludedStudents ? c.excludedStudents.length : 0;
-                const participantsCount = students.length - excludedCount;
+                const participantsCount = students.filter(s => getStudentPlanAmount(s.id, c.id, c.amount) > 0).length;
 
                 let missingHtml = '';
                 if (missing > 0) {
@@ -621,7 +636,6 @@
             if (!selectedStudent) return;
             const s = selectedStudent;
             
-            // Фильтруем сборы: показываем те, где план > 0 ИЛИ где уже есть внесенные деньги (чтобы можно было вернуть)
             const studentCollections = collections.filter(c => {
                 const plan = getStudentPlanAmount(s.id, c.id, c.amount);
                 const paid = getStudentCollectionPaid(s.id, c.id);
@@ -707,14 +721,26 @@
                 const colData = isEdit ? modalData : {};
                 const today = new Date().toISOString().slice(0,10);
                 const dateVal = isEdit && colData.date ? colData.date : today;
-                const excluded = isEdit && colData.excludedStudents ? colData.excludedStudents : [];
+                const existingExemptions = (isEdit && colData.exemptions) ? colData.exemptions : {};
+                const oldExcluded = (isEdit && colData.excludedStudents) ? colData.excludedStudents : [];
+                const defaultColAmount = isEdit ? colData.amount : 0;
                 
                 let studentsListHtml = students.map(s => {
-                    const isExcluded = excluded.includes(s.id);
-                    return `<label style="display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; padding: 6px 0; cursor: pointer; color: #334155;">
-                        <input type="checkbox" class="exclude-cb" value="${s.id}" ${isExcluded ? 'checked' : ''} style="width: 18px; height: 18px; cursor: pointer; margin: 0; accent-color: #4f46e5;">
-                        ${esc(s.name)}
-                    </label>`;
+                    const hasNewExempt = existingExemptions[s.id] !== undefined && parseInt(existingExemptions[s.id]) > 0;
+                    const hasOldExempt = oldExcluded.includes(s.id) && existingExemptions[s.id] === undefined;
+                    const isChecked = hasNewExempt || hasOldExempt;
+                    const exemptVal = hasNewExempt ? existingExemptions[s.id] : (hasOldExempt ? defaultColAmount : defaultColAmount);
+
+                    return `<div class="exclude-row">
+                        <label class="exclude-label">
+                            <input type="checkbox" class="exclude-cb" data-student-id="${s.id}" ${isChecked ? 'checked' : ''}>
+                            <span>${esc(s.name)}</span>
+                        </label>
+                        <div class="exclude-amount-wrap" id="exemptWrap_${s.id}" style="display: ${isChecked ? 'flex' : 'none'};">
+                            <input type="number" class="exclude-amount" data-student-id="${s.id}" value="${exemptVal}" min="0" placeholder="Сумма">
+                            <span>₽</span>
+                        </div>
+                    </div>`;
                 }).join('');
                 
                 modalContainer.innerHTML = `
@@ -725,8 +751,8 @@
                             <label>Сумма с 1 человека (₽)</label><input id="colAmount" type="number" value="${isEdit ? colData.amount : ''}" placeholder="500">
                             <label>Дата создания</label><input id="colDate" type="date" value="${dateVal}">
                             
-                            <label>Освободить от сбора (кто не сдает):</label>
-                            <div style="max-height: 140px; overflow-y: auto; border: 2px solid #e2e8f0; border-radius: 16px; padding: 8px 14px; background: #f8fafc; margin-bottom: 24px;">
+                            <label>Освободить от сбора (можно указать сумму частичного освобождения):</label>
+                            <div style="max-height: 180px; overflow-y: auto; border: 2px solid #e2e8f0; border-radius: 16px; padding: 6px 12px; background: #f8fafc; margin-bottom: 16px;">
                                 ${studentsListHtml}
                             </div>
                             
@@ -735,18 +761,52 @@
                     </div>
                 `;
                 document.getElementById('closeModal')?.addEventListener('click', closeModal);
+
+                document.querySelectorAll('.exclude-cb').forEach(cb => {
+                    cb.addEventListener('change', function() {
+                        const sId = this.dataset.studentId;
+                        const wrap = document.getElementById(`exemptWrap_${sId}`);
+                        const inp = wrap?.querySelector('.exclude-amount');
+                        if (this.checked) {
+                            if (wrap) wrap.style.display = 'flex';
+                            const curColAmt = parseInt(document.getElementById('colAmount').value) || 0;
+                            if (inp && (!inp.value || parseInt(inp.value) === 0)) {
+                                inp.value = curColAmt;
+                            }
+                        } else {
+                            if (wrap) wrap.style.display = 'none';
+                        }
+                    });
+                });
+
                 document.getElementById('submitCollection')?.addEventListener('click', function() {
                     const title = document.getElementById('colTitle').value.trim();
                     const amount = parseInt(document.getElementById('colAmount').value);
                     const date = document.getElementById('colDate').value || today;
                     if (!title || isNaN(amount) || amount <= 0) { customAlert('Проверьте введенные данные.'); return; }
                     
-                    const excludedStudents = Array.from(document.querySelectorAll('.exclude-cb:checked')).map(cb => parseInt(cb.value));
+                    const exemptions = {};
+                    const excludedStudents = [];
+                    document.querySelectorAll('.exclude-cb:checked').forEach(cb => {
+                        const sId = parseInt(cb.dataset.studentId);
+                        const inp = document.querySelector(`.exclude-amount[data-student-id="${sId}"]`);
+                        let exAmt = inp ? parseInt(inp.value) : amount;
+                        if (isNaN(exAmt) || exAmt < 0) exAmt = 0;
+                        if (exAmt > amount) exAmt = amount;
+                        if (exAmt > 0) {
+                            exemptions[sId] = exAmt;
+                            if (exAmt >= amount) excludedStudents.push(sId);
+                        }
+                    });
                     
                     if (isEdit) {
-                        colData.title = title; colData.amount = amount; colData.date = date; colData.excludedStudents = excludedStudents;
+                        colData.title = title;
+                        colData.amount = amount;
+                        colData.date = date;
+                        colData.exemptions = exemptions;
+                        colData.excludedStudents = excludedStudents;
                     } else {
-                        collections.push({ id: Math.floor(Date.now()), title, amount, date, excludedStudents });
+                        collections.push({ id: Math.floor(Date.now()), title, amount, date, exemptions, excludedStudents });
                     }
                     closeModal(); saveState(); render();
                 });
@@ -924,7 +984,7 @@
 
         function copyReportText() {
             let text = '📊 Отчёт по классу\n' + `Сформирован: ${new Date().toLocaleString()}\n\n` + '📌 Сборы:\n';
-            collections.forEach(c => { const plan = getCollectionPlanTotal(c.id); const collected = getCollectionCollected(c.id); text += `${c.title}: ${collected}/${plan} ₽ (${Math.round((collected/plan)*100)}%)\n`; });
+            collections.forEach(c => { const plan = getCollectionPlanTotal(c.id); const collected = getCollectionCollected(c.id); text += `${c.title}: ${collected}/${plan} ₽ (${plan > 0 ? Math.round((collected/plan)*100) : 0}%)\n`; });
             text += '\n🧾 Расходы:\n';
             [...expenses].reverse().forEach(e => { text += `${e.title}: ${e.amount} ₽ (${e.date})\n`; });
             text += `\n💰 Собрано всего: ${getTotalCollected()} ₽\n🧾 Потрачено всего: ${getTotalSpent()} ₽\n📌 Остаток: ${getBalance()} ₽`;
@@ -939,7 +999,7 @@
 
         function shareReport() {
             let text = '📊 Отчёт по классу\n' + new Date().toLocaleString() + '\n\n📌 Сборы:\n';
-            collections.forEach(c => { const plan = getCollectionPlanTotal(c.id); const collected = getCollectionCollected(c.id); text += `${c.title}: ${collected}/${plan} ₽ (${Math.round((collected/plan)*100)}%)\n`; });
+            collections.forEach(c => { const plan = getCollectionPlanTotal(c.id); const collected = getCollectionCollected(c.id); text += `${c.title}: ${collected}/${plan} ₽ (${plan > 0 ? Math.round((collected/plan)*100) : 0}%)\n`; });
             text += '\n🧾 Расходы:\n';
             [...expenses].reverse().forEach(e => { text += `${e.title}: ${e.amount} ₽ (${e.date})\n`; });
             text += `\n💰 Собрано: ${getTotalCollected()} ₽\n🧾 Потрачено: ${getTotalSpent()} ₽\n📌 Остаток: ${getBalance()} ₽`;
